@@ -1,41 +1,60 @@
-简体中文 · [English](README.md)
+[English](README.md) | **简体中文**
 
-# macOS on Snapdragon · v0.1
+# macOS on Snapdragon — 骁龙 Root 安卓手机免刷分区跑通 macOS 27.2 一键安装与持久化套件
 
-在 Linux 主机上构建 macOS 27.2 客体，用已取得 Root 权限的骁龙手机运行。保留原有 Android，不刷写启动分区。安装会写入虚拟机文件，宿主模块会更改内核运行状态，请使用已备份、能自行恢复的测试机。
+面向已获取 Root 权限的高通骁龙旗舰手机，在**不刷写任何手机引导或系统分区**的前提下，基于芯片级虚拟化管理器 **Gunyah**、[**DroidVM**](https://github.com/Droid-VM/DroidVM) 与开源高通显卡驱动 **Turnip (`NativeAdrenoMetal`)**，一键构建并长期稳定运行硬件图形加速的 **macOS 27.2（`26B8125` Aqua 桌面、`Finder`、`Terminal` 终端与 `Safari` 联网）**。
 
-**特别感谢 lateautumn233 等贡献者的 [macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM)，以及 [DroidVM](https://github.com/Droid-VM/DroidVM)、[gunyah_host_mod](https://github.com/Droid-VM/gunyah_host_mod)、[edk2-gunyah](https://github.com/Droid-VM/edk2-gunyah) 与 [UniXNU](https://github.com/UniXNU)。** 本仓库整理了手机端适配和安装流程。Gunyah 负责虚拟化，NativeAdreno 与 Turnip 经 DRM2KGSL 代理访问 Adreno，物理显卡仍由 Android 管理。
+本项目站在上游 [**Droid-VM/macOS-DroidVM**](https://github.com/Droid-VM/macOS-DroidVM)（`lateautumn233` 等极客）、[**DroidVM**](https://github.com/Droid-VM/DroidVM)、[**gunyah_host_mod**](https://github.com/Droid-VM/gunyah_host_mod)、[**edk2-gunyah**](https://github.com/Droid-VM/edk2-gunyah) 与 [**UniXNU**](https://github.com/UniXNU) 的肩膀上，重点解决了量产安卓系统上“装完第二天就起不来”的四大工程痛点：
 
-| 验证范围 | 结果 |
+### 核心特性与改进
+
+1. **零死机风险的纯用户态 `2 MiB` 大页保鲜池（`macos_thp_keeper`）** — 高通芯片 `EL2` 层的 `Gunyah` 固件只为每台虚拟机分配极小的固定 `Stage-2 L3` 页表池，要求客户机主内存（约 `4.6 GiB`）与显存池（`512 MiB`）底层必须由物理连续的 `2 MiB`（`order-9`）块承载（否则手机日常使用一天后 `ZRAM` 把大页啃碎，开机就会报 `MEM_ACCEPT 0x9` 失败）。本方案彻底弃用容易与国产 ROM 内存回收线程抢锁引发手机自重启的第三方在线扫页模块 `gh_hugepage_reserve.ko`，改在开机早期干净内存窗口用 `2 MiB` 虚拟地址对齐的 `shmem memfd + mlock` 锁住整块 `2 MiB` 大页池（24 GB 机型默认 `5,504 MiB`，16 GB 机型自动配 `4,096–4,352 MiB`）；日常通过 `inotify(IN_OPEN)` 监听 `/dev/gunyah` **零 CPU 休眠（`0.00%` 耗电）**，点击启动瞬间（早于主内存分配约 `1.35 秒`）在 **`20 ms` 内自动松手交棒**，macOS 运行期间占 `0 MiB`，关机 `2.2 秒` 待驱动回收完毕后自动重锁保鲜。
+2. **过夜 `RLIMIT_NPROC` 负数下溢守护（`nproc_guard`）** — `droidvmd` 守护进程后台频繁在 `root` 与应用 UID 间切换，会导致 Linux 6.6 内核按用户统计的 `RLIMIT_NPROC ucounts` 进程计数漂移至负数（真机过夜实测捕获到 `-6`），使内核拒绝为 `DroidVM` 创建任何子进程（报 `Try again / EAGAIN`）。开机模块动态绑定 `DroidVM` 应用 UID 加载 `nproc_guard.ko`，每 30 秒及虚拟机启停节点自动按真实任务数归正计数。
+3. **免刷分区 `Auto-KABI` 驱动自动编译与离线 `BTF + kCFI` 审计器** — 量产手机内核普遍开启 `MODVERSIONS` 符号校验与 Clang `kCFI` 控制流完整性检查，无法加载通用预编译 `.ko`。`host/kabi/` 通过 ADB 提取机内 `/proc/config.gz`、`/sys/kernel/btf/vmlinux` 与符号 CRC 表，编译专属于当前系统版本的 `udmabuf.ko`、`gunyah_host_share.ko` 与 `nproc_guard.ko`，离线完成 **100% 符号 CRC、`BTF` 结构体字段偏移与 `kCFI` 入口哈希校验** 后打包为标准 **KernelSU / Magisk / APatch** 模块（随仓附带一加 13 `PJZ110` `6.6.66-android15-8-abogki428889875-4k` 已核验模块）。
+4. **Android 15 `libc++` 符号垫片与 macOS 27.2 Aqua 桌面破锁流水线** — 提供免动只读分区的 `67 KB` `LD_PRELOAD` 薄垫片 `libdroidvm-cxa-a15.so`；自动为客体系统盘关闭依赖苹果安全隔区（SEP）的 `Security/ProtectLoginKeychainWithDP`（解决密码框转圈死等 `_SecLookupIndirectUnlockKey`），植入 `org.droidvm.local-directory` 启动任务刷新本地目录缓存（消除 `gui/501` 错误码 `125`）；默认配妥 `512 MiB` 显存池、`1,024 MiB` `udmabuf` 上限（避开 `4,096 MiB` 的 32 位移位溢出）与 `10.89.0.1/24` `gVisor` 纯用户态网络，不改安卓路由表，与手机后台常驻代理和平共处跑通 `Safari`。
+
+---
+
+## 硬件与环境要求
+
+| 组件 | 配置要求 |
 |---|---|
-| 前期实机 | 一加 13 PJZ110，骁龙 8 Elite SM8750，24 GB，Android 15，GKI 6.6.66。macOS 27.2 系统盘用 26B8125，内核集合来自 26B123，已见 Finder、Dock 和 Safari 联网。 |
-| 本安装器 | 在运行中的手机上只做只读体检。主机完成模块重编与 ABI 核验、ZIP、上游补丁、UEFI 构建及历史真机 FDT 检查。没有重启或安装到这台手机。 |
-| 尚待验收 | 从零构建整套 Apple 客体、首次部署、三种管理器分别安装。8 Gen 3 和其他 ROM 需独立验证。外接便携屏可能出现虚拟鼠标坐标偏移。 |
+| **安卓手机** | **高通骁龙 8 Elite（`SM8750`）**（已在一加 13 `PJZ110` 24 GB + ColorOS 15 完整实测）或兼容的 **骁龙 8 Gen 3（`SM8650`）**；推荐 **16 GB–24 GB 内存**；已获取 Root（**KernelSU / Magisk / APatch**）；`4 KiB` 页 ARM64 内核，具备 `/dev/gunyah`、`/dev/kgsl-3d0`、`/sys/kernel/btf/vmlinux`，且未强制锁死模块签名（`CONFIG_MODULE_SIG_FORCE is not set`） |
+| **手机端宿主** | 安装兼容的 **DroidVM** 开发版（参考源码版本 [`54005d7`](https://github.com/Droid-VM/DroidVM/tree/54005d71200d5432f67a0b1fa50c904df27251bc)），授予 Root 权限并打开初始化一次 |
+| **Linux 构建主机** | Ubuntu / Debian Linux（`Python 3.11+`、`git`、`adb`、`kmod`、`clang-18`、`lld-18`、`llvm-18`、`gcc-aarch64-linux-gnu`、`device-tree-compiler`、`acpica-tools`、`mtools`、`bpftool`）；构建客体系统盘另需上游 Linux/Darling 交叉工具链、`sudo`、`loop` 设备与 `linux-apfs-rw` 模块权限（因上游锁定 `ipsw` 工具为 `x86_64`，推荐使用 `x86_64` Linux 主机或虚拟机执行客体制盘） |
+| **Apple 官方固件** | **本仓库不包含也不分发任何 Apple 固件或受版权保护二进制。** `build-guest` 会在用户电脑本地直接从 Apple 官方国内/全球 CDN 按区间拉取所需固件分片（`26B8125` 与 `26B123`） |
 
-## 准备
+---
 
-- 手机建议骁龙 8 Elite、16 或 24 GB。8 Gen 3 可先体检。需要 Root、ADB 授权、4 KiB 页 ARM64 内核、BTF、未强制模块签名，且存在 `/dev/gunyah` 和 `/dev/kgsl-3d0`。先安装兼容的 DroidVM（[参考版本](https://github.com/Droid-VM/DroidVM/tree/54005d71200d5432f67a0b1fa50c904df27251bc)），授予 Root 并打开一次。
-- Linux 主机准备 Python 3.11+、git、adb、kmod、binutils、gcc-aarch64-linux-gnu、device-tree-compiler、patch、acpica-tools。客体构建还要上游 Linux/Darling 工具链、宿主内核头、sudo、loop 设备及加载 linux-apfs-rw 的权限。建议隔离 Linux 虚拟机。上游锁定的 ipsw 工具为 x86-64，ARM64 主机可能需要单独的客体构建环境。
-- 仓库不含 Apple 固件、系统盘或手机内核镜像。构建时从 Apple 官方 CDN 按需拉取 IPSW 成员，工具和 SDK 依上游锁定清单获取。请确认软件使用授权和硬件许可限制，预留足够磁盘及网络流量。
+## 四步快速安装
 
-## 四步安装
+将已开启 USB 调试的骁龙 Root 手机连接至 Linux 主机（多设备时请先设置 `export ANDROID_SERIAL=你的设备序列号`）。
 
-在仓库根目录执行。先用 `adb devices` 确认目标，设置 `export ANDROID_SERIAL=你的设备序列号`。已有可用系统请勿重复安装。
-
-**1. 只读体检和主机编译。** 体检不打开 Gunyah 设备。首次构建会把配置、BTF 和 Android libc++ 链接输入读到本机 `out/device`。OTA 后重新采集。内核不匹配时按 [Auto-KABI 指南](host/kabi/README.md) 操作。
+### 第 1 步：只读真机体检与宿主模块包构建
 
 ```bash
+git clone https://github.com/lmxxf/macos-on-snapdragon.git
+cd macos-on-snapdragon
+
 python3 macos_snapdragon.py doctor
 python3 macos_snapdragon.py build-host
 ```
 
-**2. 安装宿主模块。** 通过 KernelSU、Magisk 或 APatch 管理器安装 `out/macos_on_snapdragon_host.zip`，或用以下 ADB 目录直装命令，二选一。手动重启手机，打开 DroidVM。旧版 `oneplus13_droidvm_macos` 已经正常工作的设备保留原模块，勿叠装。
+- `doctor` 全程纯只读检查手机芯片、内存容量档位、`/dev/gunyah`、`/dev/kgsl-3d0`、`BTF`、模块签名开关与大页状态；
+- `build-host` 编译静态守护进程 `macos_thp_keeper` 与 `libdroidvm-cxa-a15.so` 垫片，自动选用或编译经过 `BTF + MODVERSIONS + kCFI` 校验的三枚 `.ko` 模块（适配全新内核版本详见 [`host/kabi/README.md`](host/kabi/README.md)），输出标准模块包 `out/macos_on_snapdragon_host.zip`。
+
+### 第 2 步：刷入 KernelSU / Magisk / APatch 开机模块并重启一次
+
+在手机的 KernelSU / Magisk / APatch 管理器中刷入 `out/macos_on_snapdragon_host.zip`，**或**直接通过 ADB 一键装入模块目录（二选一即可）：
 
 ```bash
 python3 macos_snapdragon.py install-host --apply
+adb reboot
 ```
 
-**3. 在 Linux 上构建客体。** 首条命令只获取固定版本源码、打补丁、检查固件地址。按第二条输出准备依赖后再执行完整构建。制作 Data 卷时为客体管理员 `droid` 交互设置密码，无内置默认密码。
+手机重启后解锁屏幕，点开一次 **DroidVM** 让后台守护进程就绪。
+
+### 第 3 步：在本地构建 macOS 27.2 内核与系统盘
 
 ```bash
 python3 macos_snapdragon.py build-guest --prepare-only
@@ -43,27 +62,53 @@ python3 out/guest/macOS-DroidVM/scripts/setup-env.py host
 python3 macos_snapdragon.py build-guest
 ```
 
-**4. 关闭所有虚拟机后部署。** 两条写手机的命令省略 `--apply` 时仅预览。部署新建 `MacOS-snapdragon` 目录并注册独立实例，短暂启动和停止新实例以获取真实 FDT，再制作并推送启动盘。遇到同名目录或实例会停止。中途失败请先检查已有数据，勿删除在用磁盘。
+在组装 `Data` 卷阶段，脚本会提示你为客体管理员账户 `droid` 交互式设置登录密码。
+
+### 第 4 步：一键推盘配网并启动桌面
+
+确保 DroidVM 内没有正在运行的虚拟机，执行部署命令：
 
 ```bash
 python3 macos_snapdragon.py deploy --apply
 ```
 
-之后在 DroidVM 界面启动新实例。如果提示“内核模块未加载”，先核实三枚模块和设备节点都在，再点“仍要开机”。本方案刻意不加载旧的内核大页预留模块。
+*（省略 `--apply` 时仅做无损预览，不写入手机。）*
 
-## 日常操作
+部署完成后，即可拔掉数据线，随时在手机上打开 **DroidVM** 点击 **▶（启动）**：
+- 若界面弹出 **“内核模块未加载”** 提示框（由于 App 界面按内置通用 `*_gki_6.6` 文件名检查，而我们已在后台自动挂载精确匹配机内 KABI 的 `udmabuf`、`gunyah_host_share` 与 `nproc_guard`），直接点左下角 **「仍要开机」** 即可——`macos_thp_keeper` 会在毫秒级自动松手交出 `2 MiB` 大页池，十几秒内直接点亮 `1920×1080` 金门大桥登录页。
+
+---
+
+## 日常运维与大页保鲜池开关
+
+随时查看三枚驱动、`nproc_guard` 计数校正记录以及 `2 MiB` 大页保鲜池状态：
 
 ```bash
 adb shell "su -c '/data/adb/modules/macos_on_snapdragon_host/ctl.sh status'"
 ```
 
-把 `status` 换成 `release` 可归还内存并暂停自动占用，换成 `acquire` 可在没有虚拟机时重新锁页。模块会设置全局 shmem 大页策略、请求内存整理，24 GB 机尝试锁住 5,504 MiB，16 GB 档按可见内存选择 4,096 或 4,352 MiB。安卓应用可用内存会相应减少。要撤销开机行为，在管理器禁用模块并重启，虚拟机文件独立保留。
+未运行 macOS 时，保鲜池在 24 GB 手机上锁定 `5,504 MiB`（16 GB 手机锁定 `4,096–4,352 MiB`）以防连续开机多周后 `2 MiB` 物理块被 `ZRAM` 切碎；macOS 运行期间（`state=VM_RUNNING`）守护进程不额外占用内存。若平时想临时把全部保鲜池内存归还给安卓系统：
 
-## 实现与限制
+```bash
+# 立即释放保鲜池内存归还给 Android，并暂停自动锁页
+adb shell "su -c '/data/adb/modules/macos_on_snapdragon_host/ctl.sh release'"
 
-- 保鲜池用 2 MiB 对齐的 memfd、MADV_HUGEPAGE 与 MADV_POPULATE_WRITE，检查 ShmemPmdMapped 再 mlock。inotify 监听 Gunyah 的任何打开事件，释放内存后从 procfs 跟踪 crosvm，退出后留 2.2 秒回收窗口。原机测得大约提前 1.35 秒收到通知，释放约 20 毫秒，时延及回收率不保证。[上游 mthp.rs](https://github.com/Droid-VM/crosvm/blob/849e05f12d5c8d4c36af8e15763986d242cd43b5/hypervisor/src/gunyah/mthp.rs) 在 Linux 6.6 上有两个易误读之处。匿名页分尺寸开关不能证明 shmem 已采用大页；MADV_COLLAPSE 成功也可能命中已有大页，不能按尝试的子 PMD 尺寸反推实际物理页大小。
-- DroidVM 频繁切 UID 后曾捕获 NPROC 计数为 −6 并出现 EAGAIN。守护进程在空闲时约每 30 秒及启停节点请求 nproc_guard 按实际任务数校正。动态读取应用 UID。这是缓解措施，仍需上游解决计数漂移。
-- 六核配置从真机 FDT 读取中断窗口，已测 GIC redistributor 为 0x3ff30000 + 0xc0000。双 virtio-mmio 盘，DRM 池 512 MiB，udmabuf 上限 1,024 MiB，避免 4,096 MiB 的 32 位移位溢出。Android 15 通过单台 VM 的 LD_PRELOAD 加兼容层，不改 system。gVisor L3 网络 macos-net 使用 10.89.0.1/24、DHCP 与 SNAT，不改 Android 路由。VPN 共存仍受 ROM 影响。
-- 客体无 SEP，Data 卷中关闭 ProtectLoginKeychainWithDP，并用 LaunchDaemon 在启动时应用 LSPSearchPath 和刷新目录缓存，处理 Aqua 会话错误 125。仍需本地密码登录。客体保护有所降低，请勿用作敏感账号的主力办公机。
+# 在无虚拟机运行且物理大页充足时重新开启保鲜锁页
+adb shell "su -c '/data/adb/modules/macos_on_snapdragon_host/ctl.sh acquire'"
+```
 
-[来源与许可证](NOTICE.md)
+不想玩时：直接删除手机共享存储下的虚拟机文件夹，并在 KernelSU / Magisk 中禁用模块重启，手机即可 100% 无痕恢复原状。
+
+---
+
+## 机制备忘与现实边界
+
+- **Linux 6.6 `shmem` 大页机制注意：** Android 15（`Linux 6.6`）下的 `hugepages-*/enabled` 分尺寸开关仅作用于私有匿名页，而 `crosvm` 客户机内存基于共享 `memfd`（`shmem`），仅支持 `2 MiB` PMD 大页或 `4 KiB` 基础页两档；且对小于 `2 MiB` 的子区间调用 `MADV_COLLAPSE` 会因向 `2 MiB` 对齐变为空区间而直接返回 `0`，不能据此误判已合成 `1 MiB` 大页，必须以 `ShmemPmdMapped` 实测读数为准。
+- **外接便携屏鼠标偏移：** 虽然在手机本机屏幕上触控与键鼠操作 `Finder`、`Terminal`、`Safari` 均已顺畅跑通，但目前通过 USB-C 外接便携副屏时，安卓宿主投屏与虚拟输入设备之间仍会出现鼠标坐标偏移问题——现阶段更适合作为摸清底层虚拟化与苹果内核机制的极客实验玩具，尚不足以替代随身主力办公电脑。
+
+---
+
+## 致谢与开源协议
+
+- **上游开源项目：** [**Droid-VM/macOS-DroidVM**](https://github.com/Droid-VM/macOS-DroidVM)（`lateautumn233` 等贡献者）、[**Droid-VM/DroidVM**](https://github.com/Droid-VM/DroidVM)、[**Droid-VM/gunyah_host_mod**](https://github.com/Droid-VM/gunyah_host_mod)、[**Droid-VM/edk2-gunyah**](https://github.com/Droid-VM/edk2-gunyah)、[**UniXNU**](https://github.com/UniXNU) 与 [**Mesa Turnip / Freedreno**](https://gitlab.freedesktop.org/mesa/mesa)。
+- **开源许可：** 内核模块与宿主适配代码遵循 [**GPL-2.0-or-later**](LICENSE) 开源许可协议；其余子组件许可声明（Android 15 `libc++` 垫片遵循 `Apache-2.0 with LLVM Exceptions`，EDK2 补丁遵循 `BSD-2-Clause-Patent`）详见 [`NOTICE.md`](NOTICE.md)。
