@@ -1,0 +1,126 @@
+diff --git a/GunyahPkg/GunyahFvMain.fdf.inc b/GunyahPkg/GunyahFvMain.fdf.inc
+index 918e20f..95115ab 100644
+--- a/GunyahPkg/GunyahFvMain.fdf.inc
++++ b/GunyahPkg/GunyahFvMain.fdf.inc
+@@ -171,7 +171,9 @@ READ_LOCK_STATUS   = TRUE
+   #
+   INF OvmfPkg/QemuRamfbDxe/QemuRamfbDxe.inf
+   INF GunyahPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
++!if $(VIRTIO_GPU_ENABLE) != FALSE
+   INF GunyahPkg/Drivers/GunyahVirtioGpuDxe/GunyahVirtioGpu.inf
++!endif
+   INF OvmfPkg/PlatformDxe/Platform.inf
+ 
+   #
+diff --git a/GunyahPkg/GunyahKernel.dsc b/GunyahPkg/GunyahKernel.dsc
+index 013ba36..8647ed5 100644
+--- a/GunyahPkg/GunyahKernel.dsc
++++ b/GunyahPkg/GunyahKernel.dsc
+@@ -66,7 +66,7 @@
+ 
+   # Virtio Support
+   VirtioLib|OvmfPkg/Library/VirtioLib/VirtioLib.inf
+-  VirtioMmioDeviceLib|OvmfPkg/Library/VirtioMmioDeviceLib/VirtioMmioDeviceLib.inf
++  VirtioMmioDeviceLib|GunyahPkg/Library/GunyahVirtioMmioDeviceLib/GunyahVirtioMmioDeviceLib.inf
+   QemuFwCfgLib|OvmfPkg/Library/QemuFwCfgLib/QemuFwCfgMmioDxeLib.inf
+   QemuFwCfgS3Lib|OvmfPkg/Library/QemuFwCfgS3Lib/BaseQemuFwCfgS3LibNull.inf
+   QemuFwCfgSimpleParserLib|OvmfPkg/Library/QemuFwCfgSimpleParserLib/QemuFwCfgSimpleParserLib.inf
+@@ -502,7 +502,9 @@
+     <LibraryClasses>
+     NULL|GunyahPkg/Library/SimpleFbFdtClientLib/SimpleFbFdtClientLib.inf
+   }
++!if $(VIRTIO_GPU_ENABLE) != FALSE
+   GunyahPkg/Drivers/GunyahVirtioGpuDxe/GunyahVirtioGpu.inf
++!endif
+   OvmfPkg/PlatformDxe/Platform.inf
+ 
+   #
+diff --git a/GunyahPkg/Library/GunyahVirtioMmioDeviceLib/VirtioMmioDeviceFunctions.c b/GunyahPkg/Library/GunyahVirtioMmioDeviceLib/VirtioMmioDeviceFunctions.c
+index e871150..2e163e3 100644
+--- a/GunyahPkg/Library/GunyahVirtioMmioDeviceLib/VirtioMmioDeviceFunctions.c
++++ b/GunyahPkg/Library/GunyahVirtioMmioDeviceLib/VirtioMmioDeviceFunctions.c
+@@ -13,6 +13,7 @@
+ 
+ #include "VirtioMmioDevice.h"
+ #include "GunyahDmaPool.h"
++#include <Library/BaseMemoryLib.h>
+ 
+ EFI_STATUS
+ EFIAPI
+@@ -438,6 +439,13 @@ VirtioMmioFreeSharedPages (
+   FreePages (HostAddress, NumPages);
+ }
+ 
++typedef struct {
++  VOID    *Original;
++  VOID    *Bounce;
++  UINTN   Bytes;
++  BOOLEAN CopyBack;
++} GUNYAH_VIRTIO_MAPPING;
++
+ EFI_STATUS
+ EFIAPI
+ VirtioMmioMapSharedBuffer (
+@@ -449,13 +457,42 @@ VirtioMmioMapSharedBuffer (
+   OUT     VOID                    **Mapping
+   )
+ {
+-  //
+-  // Identity mapping — the DMA pool region is at a known physical address
+-  // that is directly accessible by both guest and host.
+-  //
+-  *DeviceAddress = (EFI_PHYSICAL_ADDRESS)(UINTN)HostAddress;
+-  *Mapping       = NULL;
++  EFI_STATUS Status;
++  GUNYAH_VIRTIO_MAPPING *Record;
++
++  *Mapping = NULL;
++  if (!GunyahDmaPoolIsAvailable () ||
++      Operation == VirtioOperationBusMasterCommonBuffer) {
++    *DeviceAddress = (EFI_PHYSICAL_ADDRESS)(UINTN)HostAddress;
++    return EFI_SUCCESS;
++  }
++
++  if (*NumberOfBytes == 0 || *NumberOfBytes > MAX_UINTN - EFI_PAGE_MASK ||
++      (Operation != VirtioOperationBusMasterRead &&
++       Operation != VirtioOperationBusMasterWrite)) {
++    return EFI_INVALID_PARAMETER;
++  }
++
++  Record = AllocatePool (sizeof (*Record));
++  if (Record == NULL) {
++    return EFI_OUT_OF_RESOURCES;
++  }
++  Status = GunyahDmaPoolAllocatePages (EFI_SIZE_TO_PAGES (*NumberOfBytes), &Record->Bounce);
++  if (EFI_ERROR (Status)) {
++    FreePool (Record);
++    return Status;
++  }
+ 
++  Record->Original = HostAddress;
++  Record->Bytes = *NumberOfBytes;
++  Record->CopyBack = Operation == VirtioOperationBusMasterWrite;
++  if (Record->CopyBack) {
++    ZeroMem (Record->Bounce, Record->Bytes);
++  } else {
++    CopyMem (Record->Bounce, HostAddress, Record->Bytes);
++  }
++  *DeviceAddress = (EFI_PHYSICAL_ADDRESS)(UINTN)Record->Bounce;
++  *Mapping = Record;
+   return EFI_SUCCESS;
+ }
+ 
+@@ -466,5 +503,13 @@ VirtioMmioUnmapSharedBuffer (
+   IN VOID                    *Mapping
+   )
+ {
++  GUNYAH_VIRTIO_MAPPING *Record = Mapping;
++  if (Record != NULL) {
++    if (Record->CopyBack) {
++      CopyMem (Record->Original, Record->Bounce, Record->Bytes);
++    }
++    GunyahDmaPoolFreePages (EFI_SIZE_TO_PAGES (Record->Bytes), Record->Bounce);
++    FreePool (Record);
++  }
+   return EFI_SUCCESS;
+ }

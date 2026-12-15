@@ -1,0 +1,4 @@
+*.ko binary
+*.patch -text -whitespace
+*.sh text eol=lf
+host/module/META-INF/com/google/android/* text eol=lf

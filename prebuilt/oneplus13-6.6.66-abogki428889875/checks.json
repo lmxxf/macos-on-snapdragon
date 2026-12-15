@@ -1,0 +1,103 @@
+{
+  "release": "6.6.66-android15-8-g29d86c5fc9dd-abogki428889875-4k",
+  "vermagic": "6.6.66-android15-8-g29d86c5fc9dd-abogki428889875-4k SMP preempt mod_unload modversions aarch64",
+  "btf": "c6af852df8adcb22804ec95cec787c19417422a2c3ec99415b4aabd55bc59afb",
+  "modules": {
+    "gunyah_host_share": {
+      "sha256": "746bc5fdef70331bf0e71786ba88699396bb2ca5b1bfd36e3fe3640f7e030dd1",
+      "bytes": 43584,
+      "versions": 52,
+      "system_dlkm_crosschecks": 40,
+      "missing_stock_named_layouts": [
+        "STRUCT ghsm_map",
+        "STRUCT ghsm_share_blob",
+        "STRUCT ghsm_share_dmabuf",
+        "STRUCT ghsm_unshare_blob"
+      ],
+      "matching_named_layouts": 277,
+      "distinct_relocations": [
+        "R_AARCH64_ABS64",
+        "R_AARCH64_ADD_ABS_LO12_NC",
+        "R_AARCH64_ADR_PREL_PG_HI21",
+        "R_AARCH64_CALL26",
+        "R_AARCH64_LDST32_ABS_LO12_NC",
+        "R_AARCH64_LDST64_ABS_LO12_NC",
+        "R_AARCH64_PREL32"
+      ],
+      "relocation_types_absent_in_sample_stock_module": [
+        "R_AARCH64_LDST32_ABS_LO12_NC",
+        "R_AARCH64_LDST64_ABS_LO12_NC"
+      ]
+    },
+    "nproc_guard": {
+      "sha256": "bb654a84f6473c6dbc315cae399b846620ec412afcb8dd446cc2bd53b259b055",
+      "bytes": 19480,
+      "versions": 17,
+      "system_dlkm_crosschecks": 12,
+      "missing_stock_named_layouts": [],
+      "matching_named_layouts": 248,
+      "distinct_relocations": [
+        "R_AARCH64_ABS64",
+        "R_AARCH64_ADD_ABS_LO12_NC",
+        "R_AARCH64_ADR_PREL_PG_HI21",
+        "R_AARCH64_CALL26",
+        "R_AARCH64_LDST32_ABS_LO12_NC",
+        "R_AARCH64_LDST64_ABS_LO12_NC",
+        "R_AARCH64_PREL32"
+      ],
+      "relocation_types_absent_in_sample_stock_module": [
+        "R_AARCH64_LDST32_ABS_LO12_NC",
+        "R_AARCH64_LDST64_ABS_LO12_NC"
+      ]
+    },
+    "udmabuf": {
+      "sha256": "d727773873073b28ffe2fa8007800f61f9d7aa95e318ec559657c2c5b2ed8167",
+      "bytes": 25336,
+      "versions": 37,
+      "system_dlkm_crosschecks": 25,
+      "missing_stock_named_layouts": [
+        "STRUCT udmabuf",
+        "STRUCT udmabuf_create",
+        "STRUCT udmabuf_create_item",
+        "STRUCT udmabuf_create_list"
+      ],
+      "matching_named_layouts": 369,
+      "distinct_relocations": [
+        "R_AARCH64_ABS64",
+        "R_AARCH64_ADD_ABS_LO12_NC",
+        "R_AARCH64_ADR_PREL_PG_HI21",
+        "R_AARCH64_CALL26",
+        "R_AARCH64_LDST32_ABS_LO12_NC",
+        "R_AARCH64_LDST64_ABS_LO12_NC",
+        "R_AARCH64_PREL32",
+        "R_AARCH64_PREL64"
+      ],
+      "relocation_types_absent_in_sample_stock_module": [
+        "R_AARCH64_LDST32_ABS_LO12_NC",
+        "R_AARCH64_LDST64_ABS_LO12_NC",
+        "R_AARCH64_PREL64"
+      ]
+    }
+  },
+  "kcfi": [
+    "cfi/nproc.o alloc_ucounts 0x5a446dd6 OK",
+    "cfi/nproc.o kallsyms_lookup_name 0xaa7e236f OK",
+    "cfi/nproc.o put_ucounts 0x9a1513a1 OK",
+    "cfi/share.o __fput_sync 0x254e9702 OK",
+    "cfi/share.o delayed_work_timer_fn 0x91b4a83a OK",
+    "cfi/share.o gunyah_rm_get 0x96d35cb2 OK",
+    "cfi/share.o gunyah_rm_get_vmid 0xcc771e07 OK",
+    "cfi/share.o gunyah_rm_mem_reclaim 0x0d0e9504 OK",
+    "cfi/share.o gunyah_rm_mem_share 0x0d0e9504 OK",
+    "cfi/share.o gunyah_rm_put 0xbe645776 OK",
+    "nproc_guard init_module do_one_initcall 0x36b1c5a6 OK",
+    "nproc_guard cleanup_module __arm64_sys_delete_module 0xa540670c OK",
+    "nproc_guard reset_show kobj_attr_show 0xc527b809 OK",
+    "nproc_guard status_show kobj_attr_show 0xc527b809 OK",
+    "nproc_guard reset_store kobj_attr_store 0x25003cfd OK",
+    "gunyah_host_share init_module do_one_initcall 0x36b1c5a6 OK",
+    "gunyah_host_share cleanup_module __arm64_sys_delete_module 0xa540670c OK",
+    "udmabuf init_module do_one_initcall 0x36b1c5a6 OK",
+    "udmabuf cleanup_module __arm64_sys_delete_module 0xa540670c OK"
+  ]
+}

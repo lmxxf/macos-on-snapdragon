@@ -1,0 +1,130 @@
+diff --git a/scripts/droidvm-app.py b/scripts/droidvm-app.py
+index f27e832..d1e4e53 100644
+--- a/scripts/droidvm-app.py
++++ b/scripts/droidvm-app.py
+@@ -123,7 +123,7 @@ USB_PCI = os.environ.get('MACOS_USB_PCI') == '1'
+ # Converted GPT/APFS disk; the original SHNGDATA store remains available for rollback.
+ DATA_PCI_IMAGE = FOLDER + '/data-pcie.img'
+ NET_MAC = '02:44:56:4d:00:01'
+-NET_BRIDGE = 'br-wifi'
++NET_BRIDGE = os.environ.get('MACOS_NET_BRIDGE') or 'br-wifi'
+ # MACOS_MEDIA=1: VideoToolbox's paravirtualized codecs (DroidVMVideo) on the phone's MediaCodec: crosvm's virtio-media decoder and
+ # encoder on virtio-mmio (--virtio-mmio-media; their windows are the last ones, after --virtio-mmio-gpu's), /arm-io/virtio-media-N in
+ # the ADT, their buffers in the media_host pool (--pre-alloc media-host-mb=MACOS_MEDIA_POOL_MB, merged with the app's own --pre-alloc).
+@@ -162,7 +162,17 @@ EXEC_ENV = ['com.apple.WebKit.WebContent:GIGACAGE_ENABLED=no']
+ EXEC_ENV += [g for g in os.environ.get('MACOS_EXEC_ENV', '').split(';') if g]
+ # Everything the iOS functions read as module state: the VM identity, the folder (also its ownership reference), the output directory.
+ ios.FOLDER, ios.VM_NAME, ios.VM_ID, ios.MEM_MB, ios.OUT, ios.BOOT = FOLDER, VM_NAME, VM_ID, MEM_MB, OUT, BOOT
+-adb, sh = ios.adb, ios.sh
++sh = ios.sh
++
++
++def adb(*args, **kwargs):
++    # adb runs as shell, which reaches shared storage through its FUSE path.
++    if args[0] in ('push', 'pull'):
++        args = list(args)
++        position = -1 if args[0] == 'push' else 1
++        if args[position].startswith('/data/media/0/'):
++            args[position] = args[position].replace('/data/media/0/', '/storage/emulated/0/', 1)
++    return ios.adb(*args, **kwargs)
+ 
+ 
+ def fix_owner(path):
+@@ -175,9 +185,17 @@ ios.fix_owner = fix_owner
+ def template(persistent):
+     """The iOS VM definition with the macOS particulars: eight vCPUs, boot disk as --block, no GPU/input mmio devices."""
+     vm = ORIGINAL_VM_CONFIG(persistent)
++    boot_transport = '--virtio-mmio-block' if os.environ.get('MACOS_BOOT_MMIO') == '1' else '--block'
++    boot_options = [boot_transport, BOOT + ',lock=false']
++    storage = disk_options()
++    if boot_transport == '--virtio-mmio-block' and not DATA_PCI:
++        # The ADT's data-store window is the first MMIO block device.
++        storage.extend(boot_options)
++    else:
++        storage = boot_options + storage
++    vm['gpu_udmabuf_limit_mb'] = int(os.environ.get('MACOS_GPU_UDMABUF_LIMIT_MB') or 1024)
+     vm.update({'cpu_count': CPUS, 'cpu_affinity': CPU_AFFINITY, 'disks': [],
+-               'extra_options': ['--block', BOOT + ',lock=false', '--dump-device-tree-blob', DTB,
+-                                 *disk_options(),
++               'extra_options': [*storage, '--dump-device-tree-blob', DTB,
+                                  *(['--virtio-mmio-net'] if NET and not NET_PCI else []), *(['--virtio-mmio-gpu'] if VIRTIO_GPU else []),
+                                  *snd_options(), *media_options()]})
+     configure_usb(vm)
+@@ -203,10 +221,17 @@ def disk_options():
+ 
+ 
+ def media_options():
++    pools = []
++    drm_host_mb = int(os.environ.get('MACOS_DRM_HOST_MB') or 0)
++    if VIRTIO_GPU and drm_host_mb > 0:
++        pools.append(f'drm-host-mb={drm_host_mb}')
++    if MEDIA:
++        pools.append(f'media-host-mb={MEDIA_POOL_MB}')
++    options = ['--pre-alloc', ','.join(pools)] if pools else []
+     if not MEDIA:
+-        return []
++        return options
+     uid = sh(f'stat -c %u {ios.APP}').strip()
+-    return ['--pre-alloc', f'media-host-mb={MEDIA_POOL_MB}', *[o for kind in MEDIA for o in ('--virtio-media', f'kind={kind},uid={uid}' + (',vidc=true' if MEDIA_VIDC and kind == 'decoder' else ''))],
++    return [*options, *[o for kind in MEDIA for o in ('--virtio-media', f'kind={kind},uid={uid}' + (',vidc=true' if MEDIA_VIDC and kind == 'decoder' else ''))],
+             '--virtio-mmio-media']
+ 
+ 
+@@ -257,7 +282,8 @@ ios.vm_config = template
+ 
+ 
+ def push_images(args):
+-    run.require_store(['adb', '-s', ios.SERIAL])
++    if sh(f'test -f {shlex.quote(run.STORE)} && echo yes', check=False).strip() != 'yes':
++        raise SystemExit(f'{run.STORE} is missing: install the system disk first')
+     if sh(f'test -e {BOOT} && echo yes', check=False).strip() != 'yes':
+         placeholder = OUT / 'placeholder.img'
+         OUT.mkdir(parents=True, exist_ok=True)
+@@ -503,7 +529,8 @@ def install(args):
+         for start, end in runs:
+             print(f'{start >> 20} MiB: {(end - start) >> 20} MiB', flush=True)
+             handle.seek(start)
+-            writer = subprocess.Popen(['adb', '-s', ios.SERIAL, 'exec-in', f'dd of={part} bs=4096 seek={start // 4096} conv=notrunc 2>/dev/null'],
++            write = f'dd of={shlex.quote(part)} bs=4096 seek={start // 4096} conv=notrunc 2>/dev/null'
++            writer = subprocess.Popen(['adb', '-s', ios.SERIAL, 'exec-in', 'su -c ' + shlex.quote(write)],
+                                       stdin=subprocess.PIPE)
+             left = end - start
+             while left:
+diff --git a/scripts/run-macos-vm.py b/scripts/run-macos-vm.py
+index 30c7985..b7f5349 100644
+--- a/scripts/run-macos-vm.py
++++ b/scripts/run-macos-vm.py
+@@ -33,7 +33,7 @@ FOLDER = '/data/media/0/DroidVM/MacOS'              # /storage/emulated/0/DroidV
+ INSTANCE = os.environ.get('MACOS_INSTANCE', '')
+ if INSTANCE:
+     FOLDER += '-' + INSTANCE
+-OWNER = 'u0_a258:media_rw'                          # the owner of the DroidVM folder; the daemon opens leased disks as the app
++OWNER = os.environ.get('MACOS_OWNER', 'u0_a258:media_rw')                          # the owner of the DroidVM folder; the daemon opens leased disks as the app
+ STORE = FOLDER + '/data-store.img'
+ # The System volume of the Data store's APFS volume group: by default the one of the new install the phone runs, made by
+ # make-macos-disk.py into artifacts/TAG/disk (disk.json); empty no longer selects a legacy layout.
+@@ -389,7 +389,7 @@ def build_boot_disk(local, trust, data, adt, line):
+     shutil.copyfile(adt, payloads / 'kernel.macho.adt')
+     (stage / 'EFI/UniXNU/unixnu.toml').write_text(
+         'version = 1\n[boot]\ntimeout = 3\ndefault = "xnu"\n[kits]\nautoload = false\n[[driver]]\npath = "Payloads/DarwinBoot.efi"\n'
+-        '[[entry]]\nid = "xnu"\ntitle = "DroidVM: macOS 14.6.1 (23G93) on the DroidVM kernel"\ntype = "xnu"\n'
++        f'[[entry]]\nid = "xnu"\ntitle = "DroidVM: macOS {TAG}"\ntype = "xnu"\n'
+         'path = "Payloads/kernel.macho"\ninitrd = "Payloads/scratch-data.img"\n' f'args = "{line}"\n')
+     image = local / 'boot.img'
+     env = dict(os.environ, MTOOLS_SKIP_CHECK='1', TZ='UTC')
+diff --git a/scripts/stage-gpu-plugin.py b/scripts/stage-gpu-plugin.py
+index c697be3..098eae8 100644
+--- a/scripts/stage-gpu-plugin.py
++++ b/scripts/stage-gpu-plugin.py
+@@ -325,8 +325,9 @@ def main():
+                     add_user(mount / DSLOCAL, *args.user.split(':', 1))
+                     home = '/Users/' + name
+                     plist = plistlib.dumps({'Label': 'org.droidvm.user-home', 'RunAtLoad': True, 'ProgramArguments': ['/bin/sh', '-c',
+-                        f'until id {name}; do sleep 5; done; [ -d {home} ] && exit 0; createhomedir -c -u {name} 2>/dev/null; '
+-                        f'touch {home}/.skipbuddy; chown -R {name}:staff {home}; ls -la {home}']}, fmt=plistlib.FMT_XML)
++                        f'until id {name}; do sleep 5; done; if [ ! -d {home} ]; then '
++                        f'createhomedir -c -u {name} 2>/dev/null && chown -R {name}:staff {home} || exit 1; fi; '
++                        f'touch {home}/.skipbuddy && chown {name}:staff {home}/.skipbuddy && ls -la {home}']}, fmt=plistlib.FMT_XML)
+                     subprocess.run(['sudo', 'mkdir', '-p', str(home_job.parent)], check=True)
+                     subprocess.run(['sudo', 'tee', str(home_job)], input=plist, stdout=subprocess.DEVNULL, check=True)
+                     subprocess.run(['sudo', 'chown', '0:0', str(home_job)], check=True)

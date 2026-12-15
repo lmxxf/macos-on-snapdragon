@@ -1,0 +1,38 @@
+--- a/udmabuf.c
++++ b/udmabuf.c
+@@ -6,7 +6,7 @@
+ #include <linux/highmem.h>
+ #include <linux/init.h>
+ #include <linux/kernel.h>
+-#include <linux/memfd.h>
++#include <linux/magic.h>
+ #include <linux/miscdevice.h>
+ #include <linux/module.h>
+ #include <linux/shmem_fs.h>
+@@ -242,11 +242,15 @@
+ 		if (!memfd)
+ 			goto err;
+ 		mapping = memfd->f_mapping;
+-		if (!shmem_mapping(mapping))
+-			goto err;
+-		seals = memfd_fcntl(memfd, F_GET_SEALS, 0);
+-		if (seals == -EINVAL)
++		/*
++		 * Stock OnePlus GKI keeps shmem_aops and memfd_fcntl private.
++		 * A regular tmpfs inode uses shmem's address space and seals.
++		 */
++		if (!mapping || mapping->host != file_inode(memfd) ||
++		    !S_ISREG(file_inode(memfd)->i_mode) ||
++		    file_inode(memfd)->i_sb->s_magic != TMPFS_MAGIC)
+ 			goto err;
++		seals = READ_ONCE(SHMEM_I(file_inode(memfd))->seals);
+ 		ret = -EINVAL;
+ 		if ((seals & SEALS_WANTED) != SEALS_WANTED ||
+ 		    (seals & SEALS_DENIED) != 0)
+@@ -395,3 +399,6 @@
+ module_exit(udmabuf_dev_exit)
+ 
+ MODULE_AUTHOR("Gerd Hoffmann <kraxel@redhat.com>");
++
++MODULE_LICENSE("GPL");
++MODULE_IMPORT_NS(DMA_BUF);
