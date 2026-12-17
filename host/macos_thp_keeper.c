@@ -106,7 +106,7 @@ static bool is_crosvm_running(void) {
     bool found = false;
     while ((de = readdir(d)) != NULL) {
         if (de->d_name[0] < '1' || de->d_name[0] > '9') continue;
-        char path[64], target[256];
+        char path[300], target[256];
         snprintf(path, sizeof(path), "/proc/%s/exe", de->d_name);
         ssize_t n = readlink(path, target, sizeof(target) - 1);
         if (n >= 7) {

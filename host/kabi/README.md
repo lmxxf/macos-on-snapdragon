@@ -24,7 +24,7 @@ The OnePlus reference used [OnePlusOSS common SM8750](https://github.com/OnePlus
 
 | Module | CRC entries | Shared named BTF layouts | kCFI probe references | Callback checks |
 |---|---:|---:|---:|---:|
-| udmabuf | 37 | 369 | — | 2 |
+| udmabuf | 38 | 369 | — | 2 |
 | gunyah_host_share | 52 | 277 | 7 | 2 |
 | nproc_guard | 17 | 248 | 3 | 5 |
 

@@ -51,10 +51,10 @@
       ]
     },
     "udmabuf": {
-      "sha256": "d727773873073b28ffe2fa8007800f61f9d7aa95e318ec559657c2c5b2ed8167",
-      "bytes": 25336,
-      "versions": 37,
-      "system_dlkm_crosschecks": 25,
+      "sha256": "d5a816933ca8a48b2db2ea268459fb3c8bde16f73ae5a25c91fd2885dba8e4b8",
+      "bytes": 25440,
+      "versions": 38,
+      "system_dlkm_crosschecks": 26,
       "missing_stock_named_layouts": [
         "STRUCT udmabuf",
         "STRUCT udmabuf_create",
