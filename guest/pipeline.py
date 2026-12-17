@@ -428,8 +428,12 @@ def deploy(phone):
     run(*PRODUCT, "deploy")
     prefs = app.ios.APP + "/shared_prefs/droidvm_prefs.xml"
     app.sh(
-        f"if [ -z \"$(pidof cn.classfun.droidvm || true)\" ] && [ -f {prefs} ]; then "
-        f"sed -i 's/>SYSTEM</>LAPTOP</g' {prefs}; fi"
+        f'if [ -z "$(pidof cn.classfun.droidvm || true)" ] && [ -f {prefs} ]; then '
+        f"if grep -q 'name=\"display_keyboard_mode\"' {prefs}; then "
+        f'sed -i \'s#<string name="display_keyboard_mode">[^<]*</string>#<string name="display_keyboard_mode">LAPTOP</string>#g\' {prefs}; '
+        f"else "
+        f'sed -i \'s#</map>#    <string name="display_keyboard_mode">LAPTOP</string>\\n</map>#\' {prefs}; '
+        f"fi; fi"
     )
     print(
         "Start the snapdragon instance from DroidVM (use 'Laptop keyboard' in the floating menu for direct evdev key input)."
