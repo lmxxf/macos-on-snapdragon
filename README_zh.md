@@ -10,7 +10,7 @@
 
 1. **零死机风险的纯用户态 `2 MiB` 大页保鲜池（`macos_thp_keeper`）** — 高通芯片 `EL2` 层的 `Gunyah` 固件只为每台虚拟机分配极小的固定 `Stage-2 L3` 页表池，要求客户机主内存（约 `4.6 GiB`）与显存池（`512 MiB`）底层必须由物理连续的 `2 MiB`（`order-9`）块承载（否则手机日常使用一天后 `ZRAM` 把大页啃碎，开机就会报 `MEM_ACCEPT 0x9` 失败）。本方案彻底弃用容易与国产 ROM 内存回收线程抢锁引发手机自重启的第三方在线扫页模块 `gh_hugepage_reserve.ko`，改在开机早期干净内存窗口用 `2 MiB` 虚拟地址对齐的 `shmem memfd + mlock` 锁住整块 `2 MiB` 大页池（24 GB 机型默认 `5,504 MiB`，16 GB 机型自动配 `4,096–4,352 MiB`）；日常通过 `inotify(IN_OPEN)` 监听 `/dev/gunyah` **零 CPU 休眠（`0.00%` 耗电）**，点击启动瞬间（早于主内存分配约 `1.35 秒`）在 **`20 ms` 内自动松手交棒**，macOS 运行期间占 `0 MiB`，关机 `2.2 秒` 待驱动回收完毕后自动重锁保鲜。
 2. **过夜 `RLIMIT_NPROC` 负数下溢守护（`nproc_guard`）** — `droidvmd` 守护进程后台频繁在 `root` 与应用 UID 间切换，会导致 Linux 6.6 内核按用户统计的 `RLIMIT_NPROC ucounts` 进程计数漂移至负数（真机过夜实测捕获到 `-6`），使内核拒绝为 `DroidVM` 创建任何子进程（报 `Try again / EAGAIN`）。开机模块动态绑定 `DroidVM` 应用 UID 加载 `nproc_guard.ko`，每 30 秒及虚拟机启停节点自动按真实任务数归正计数。
-3. **免刷分区 `Auto-KABI` 驱动自动编译与离线 `BTF + kCFI` 审计器** — 量产手机内核普遍开启 `MODVERSIONS` 符号校验与 Clang `kCFI` 控制流完整性检查，无法加载通用预编译 `.ko`。`host/kabi/` 通过 ADB 提取机内 `/proc/config.gz`、`/sys/kernel/btf/vmlinux` 与符号 CRC 表，编译专属于当前系统版本的 `udmabuf.ko`、`gunyah_host_share.ko` 与 `nproc_guard.ko`，离线完成 **100% 符号 CRC、`BTF` 结构体字段偏移与 `kCFI` 入口哈希校验** 后打包为标准 **KernelSU / Magisk / APatch** 模块（随仓附带一加 13 `PJZ110` `6.6.66-android15-8-abogki428889875-4k` 已核验模块）。
+3. **免刷分区 `Auto-KABI` 驱动自动编译与离线 `BTF + kCFI` 审计器** — 量产手机内核普遍开启 `MODVERSIONS` 符号校验与 Clang `kCFI` 控制流完整性检查，无法加载通用预编译 `.ko`。`host/kabi/` 通过 ADB 提取机内 `/proc/config.gz`、`/sys/kernel/btf/vmlinux` 与符号 CRC 表，编译专属于当前系统版本的 `udmabuf.ko`（已将页指针数组 `kmalloc_array` 升级为 `kvmalloc_array / kvfree`，根治手机连续开机数日高阶 `order-7..10` 连续块耗尽后 `create_udmabuf` 报 `ENOMEM` 引发的画面狂闪）、`gunyah_host_share.ko` 与 `nproc_guard.ko`，离线完成 **100% 符号 CRC、`BTF` 结构体字段偏移与 `kCFI` 入口哈希校验** 后打包为标准 **KernelSU / Magisk / APatch** 模块（随仓附带一加 13 `PJZ110` `6.6.66-android15-8-abogki428889875-4k` 已核验模块）。
 4. **Android 15 `libc++` 符号垫片与 macOS 27.2 Aqua 桌面破锁流水线** — 提供免动只读分区的 `67 KB` `LD_PRELOAD` 薄垫片 `libdroidvm-cxa-a15.so`；自动为客体系统盘关闭依赖苹果安全隔区（SEP）的 `Security/ProtectLoginKeychainWithDP`（解决密码框转圈死等 `_SecLookupIndirectUnlockKey`），植入 `org.droidvm.local-directory` 启动任务刷新本地目录缓存（消除 `gui/501` 错误码 `125`）；默认配妥 `512 MiB` 显存池、`1,024 MiB` `udmabuf` 上限（避开 `4,096 MiB` 的 32 位移位溢出）与 `10.89.0.1/24` `gVisor` 纯用户态网络，不改安卓路由表，与手机后台常驻代理和平共处跑通 `Safari`。
 
 ---
@@ -75,7 +75,8 @@ python3 macos_snapdragon.py deploy --apply
 *（省略 `--apply` 时仅做无损预览，不写入手机。）*
 
 部署完成后，即可拔掉数据线，随时在手机上打开 **DroidVM** 点击 **▶（启动）**：
-- 若界面弹出 **“内核模块未加载”** 提示框（由于 App 界面按内置通用 `*_gki_6.6` 文件名检查，而我们已在后台自动挂载精确匹配机内 KABI 的 `udmabuf`、`gunyah_host_share` 与 `nproc_guard`），直接点左下角 **「仍要开机」** 即可——`macos_thp_keeper` 会在毫秒级自动松手交出 `2 MiB` 大页池，十几秒内直接点亮 `1920×1080` 金门大桥登录页。
+- 若界面弹出 **“内核模块未加载”** 提示框（由于 App 界面按内置通用 `*_gki_6.6` 文件名检查，而我们已在后台自动挂载精确匹配机内 KABI 的 `udmabuf`、`gunyah_host_share` 与 `nproc_guard`），直接点左下角 **「仍要开机」** 即可——`macos_thp_keeper` 会在毫秒级自动松手交出 `2 MiB` 大页池，十几秒内直接点亮 `1920×1080` 金门大桥登录页；
+- **首次登录键盘设置（必看，避开中文输入法吞键）：** `DroidVM` 默认的「系统键盘」模式通过隐藏输入框接收 `commitText`，不处理搜狗/百度等中文输入法的拼音预编辑（`setComposingText`），在中文态下敲密码会被输入法静默吞掉。点击右下角蓝色悬浮球 **`⋮`**，在第二排将键盘切换为 **「笔记本键盘（`Laptop keyboard`）」**（配置会自动持久保存），即可直通物理扫描码顺畅输入密码。
 
 ---
 

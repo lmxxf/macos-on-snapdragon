@@ -1,15 +1,35 @@
 --- a/udmabuf.c
 +++ b/udmabuf.c
-@@ -6,7 +6,7 @@
+@@ -6,8 +6,9 @@
  #include <linux/highmem.h>
  #include <linux/init.h>
  #include <linux/kernel.h>
 -#include <linux/memfd.h>
 +#include <linux/magic.h>
  #include <linux/miscdevice.h>
++#include <linux/mm.h>
  #include <linux/module.h>
  #include <linux/shmem_fs.h>
-@@ -242,11 +242,15 @@
+@@ -143,7 +144,7 @@
+ 
+ 	for (pg = 0; pg < ubuf->pagecount; pg++)
+ 		put_page(ubuf->pages[pg]);
+-	kfree(ubuf->pages);
++	kvfree(ubuf->pages);
+ 	kfree(ubuf);
+ }
+@@ -228,8 +229,8 @@
+ 	if (!ubuf->pagecount)
+ 		goto err;
+ 
+-	ubuf->pages = kmalloc_array(ubuf->pagecount, sizeof(*ubuf->pages),
+-				    GFP_KERNEL);
++	ubuf->pages = kvmalloc_array(ubuf->pagecount, sizeof(*ubuf->pages),
++				     GFP_KERNEL);
+ 	if (!ubuf->pages) {
+ 		ret = -ENOMEM;
+ 		goto err;
+@@ -242,11 +243,15 @@
  		if (!memfd)
  			goto err;
  		mapping = memfd->f_mapping;
@@ -29,7 +49,16 @@
  		ret = -EINVAL;
  		if ((seals & SEALS_WANTED) != SEALS_WANTED ||
  		    (seals & SEALS_DENIED) != 0)
-@@ -395,3 +399,6 @@
+@@ -289,7 +294,7 @@
+ 		put_page(ubuf->pages[--pgbuf]);
+ 	if (memfd)
+ 		fput(memfd);
+-	kfree(ubuf->pages);
++	kvfree(ubuf->pages);
+ 	kfree(ubuf);
+ 	return ret;
+ }
+@@ -395,3 +400,6 @@
  module_exit(udmabuf_dev_exit)
  
  MODULE_AUTHOR("Gerd Hoffmann <kraxel@redhat.com>");

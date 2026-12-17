@@ -426,7 +426,14 @@ def deploy(phone):
     os.environ["MACOS_FDT"] = str(fdt)
     run(*PRODUCT, "boot")
     run(*PRODUCT, "deploy")
-    print("Start the snapdragon instance from DroidVM.")
+    prefs = app.ios.APP + "/shared_prefs/droidvm_prefs.xml"
+    app.sh(
+        f"if [ -z \"$(pidof cn.classfun.droidvm || true)\" ] && [ -f {prefs} ]; then "
+        f"sed -i 's/>SYSTEM</>LAPTOP</g' {prefs}; fi"
+    )
+    print(
+        "Start the snapdragon instance from DroidVM (use 'Laptop keyboard' in the floating menu for direct evdev key input)."
+    )
 
 
 def ram_kb(phone):
